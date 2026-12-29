@@ -1,92 +1,169 @@
 from lineGen import Line
 import numpy as np
 
-# I decided to rewrite this program using loops instead of numpy functionalites, so it meets requirements
-
 
 class Filter:
     def __init__(self, arr) -> None:
         self.data = np.array(arr, dtype=np.float32)
 
 
+
 class Cnn:
     def __init__(self) -> None:
-        self.labels = ["vertical", "horizontal", "backslash", "slash"]
+        self.labels = ["vertical", "horizontal", "slash", "backslash"]
+
         self.filters = [
             Filter([[-1, 2, -1], [-1, 2, -1], [-1, 2, -1]]),
             Filter([[-1, -1, -1], [2, 2, 2], [-1, -1, -1]]),
-            Filter([[2, -1, -1], [-1, 2, -1], [-1, -1, 2]]),
             Filter([[-1, -1, 2], [-1, 2, -1], [2, -1, -1]]),
+            Filter([[2, -1, -1], [-1, 2, -1], [-1, -1, 2]])
         ]
 
-    def filter_pass(self, image: np.ndarray, filter, stride: int = 1) -> np.ndarray:
-        img_h, img_w = image.shape
-        is_filter = isinstance(filter, Filter)
-        f_h, f_w = filter.data.shape if is_filter else filter
 
-        out_h = (img_h - f_h) // stride + 1
-        out_w = (img_w - f_w) // stride + 1
+# --- Funcitons for sliding window opertions ---
+    def window_pass(self, image, size_h, size_w, stride, kernel=None):
+        h, w = image.shape
+
+        out_h = (h - size_h) // stride + 1
+        out_w = (w - size_w) // stride + 1
+
         output = np.zeros((out_h, out_w), dtype=np.float32)
 
         for i in range(out_h):
             for j in range(out_w):
-                start_i = i * stride
-                start_j = j * stride
 
                 total = 0.0
-                for ki in range(f_h):
-                    for kj in range(f_w):
-                        pixel = image[start_i + ki, start_j + kj]
-                        if is_filter:
-                            total += pixel * filter.data[ki, kj]
+                for ki in range(size_h):
+                    for kj in range(size_w):
+                        pixel = image[i * stride + ki, j * stride + kj]
+                        if kernel is not None:
+                            total += pixel * kernel[ki, kj]
                         else:
                             total += pixel
-
-                output[i, j] = total if is_filter else total / (f_h * f_w)
-
+                output[i, j] = total
         return output
 
-    def ReLU(self, image: np.ndarray) -> np.ndarray:
+    def filter_pass(self, image, filters, stride=1):
+        num_filters = len(filters)
+        output = []
+
+        for f in range(num_filters):
+            feature_map = self.window_pass(image, filters[f].data.shape[0],filters[f].data.shape[1], stride, filters[f].data)
+            output.append(feature_map)
+        return output
+
+    def pooling(self, image, size=2, stride=2):
+        output = self.window_pass(image, size, size, stride)
+        h, w = output.shape
+
+        for i in range(h):
+            for j in range(w):
+                output[i, j] /= size * size
+        return output
+
+
+
+# --- Activation ---
+    def ReLU(self, image):
         h, w = image.shape
         output = np.zeros((h, w), dtype=np.float32)
+
         for i in range(h):
             for j in range(w):
                 val = image[i, j]
                 output[i, j] = val if val > 0.0 else 0.0
+
         return output
 
-    def run(self, image: np.ndarray) -> str:
+# --- flat ---
+    def flatten(self, images):
         flat = []
-        for f in self.filters:
-            convolution = self.filter_pass(image, f, stride=1)
-            activation = self.ReLU(convolution)
-            pooling = self.filter_pass(activation, (2, 2), stride=2)
 
-            p_h, p_w = pooling.shape
-            for i in range(p_h):
-                for j in range(p_w):
-                    flat.append(float(pooling[i, j]))
+        for image in images:
+            h, w = image.shape
+            for i in range(h):
+                for j in range(w):
+                    flat.append(float(image[i, j]))
 
-        channel_size = len(flat) // 4
-        scores = [0.0, 0.0, 0.0, 0.0]
-        for c in range(4):
-            start = c * channel_size
-            for k in range(start, start + channel_size):
-                scores[c] += flat[k]
+        return np.array(flat, dtype=np.float32)
 
-        best_idx = 0
-        for c in range(1, 4):
-            if scores[c] > scores[best_idx]:
-                best_idx = c
 
-        return self.labels[best_idx]
 
-    def draw(self, arr: np.ndarray) -> None:
+# --- FC ---
+    def fully_connected(self, inputs, weights, biases):
+        num_inputs = len(inputs)
+        num_outputs = len(weights)
+
+        output = np.zeros(num_outputs, dtype=np.float32)
+
+        for neuron in range(num_outputs):
+            total = biases[neuron]
+            for i in range(num_inputs):
+                total += inputs[i] * weights[neuron, i]
+
+            output[neuron] = total
+
+        return output
+
+    def create_weights(self, input_size, output_size):
+        weights = np.zeros((output_size, input_size), dtype=np.float32)
+
+        channel_size = input_size // output_size
+
+        for neuron in range(output_size):
+            for i in range(neuron * channel_size, (neuron + 1) * channel_size):
+                weights[neuron, i] = 1.0
+        return weights
+
+
+
+# --- whole cnn run ---
+    def run(self, image):
+        convolution = self.filter_pass(image, self.filters)
+        activation = []
+        pooled = []
+
+        for feature_map in convolution:
+            relu_map = self.ReLU(feature_map)
+            activation.append(relu_map)
+            pool_map = self.pooling(relu_map)
+            pooled.append(pool_map)
+
+        flat = self.flatten(pooled)
+        weights = self.create_weights(len(flat), len(self.labels))
+        biases = np.zeros(len(self.labels), dtype=np.float32)
+        scores = self.fully_connected(flat, weights, biases)
+
+        best = np.argmax(scores)
+
+        return {
+            "convolution": convolution,
+            "activation": activation,
+            "pooling": pooled,
+            "flatten": flat,
+            "scores": scores,
+            "prediction": self.labels[best]
+        }
+
+
+# --- drawing in the terminal ---
+    def draw(self, arr):
         for row in arr:
             print(" ".join("#" if pixel > 0 else "." for pixel in row))
 
-
-line = Line(30, 6, 0, 2)
+# --- main ---
+line = Line(45, 6, 0, 2)
 cnn = Cnn()
 cnn.draw(line.image)
-print("Prediction:", cnn.run(line.image))
+
+result = cnn.run(line.image)
+
+print("\nPrediction:", result["prediction"])
+print("Scores:", result["scores"])
+
+print("\nIntermediate feature maps:")
+
+for name in ["convolution", "activation", "pooling"]:
+    print(name, result[name][0].data.shape)
+    for feature_map in result[name]:
+        cnn.draw(feature_map)
