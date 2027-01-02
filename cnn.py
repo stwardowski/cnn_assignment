@@ -6,8 +6,6 @@ class Filter:
     def __init__(self, arr) -> None:
         self.data = np.array(arr, dtype=np.float32)
 
-
-
 class Cnn:
     def __init__(self) -> None:
         self.labels = ["vertical", "horizontal", "slash", "backslash"]
@@ -18,7 +16,6 @@ class Cnn:
             Filter([[-1, -1, 2], [-1, 2, -1], [2, -1, -1]]),
             Filter([[2, -1, -1], [-1, 2, -1], [-1, -1, 2]])
         ]
-
 
 # --- Funcitons for sliding window opertions ---
     def window_pass(self, image, size_h, size_w, stride, kernel=None):
@@ -152,7 +149,7 @@ class Cnn:
             print(" ".join("#" if pixel > 0 else "." for pixel in row))
 
 # --- main ---
-line = Line(45, 6, 0, 2)
+line = Line(35, 7, 3, 2, 2, 15, 10, 4, 0)
 cnn = Cnn()
 cnn.draw(line.image)
 
